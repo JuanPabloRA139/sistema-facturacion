@@ -15,7 +15,7 @@ mkdir -p "$tmp/app/backend" "$tmp/app/database" "$tmp/app/frontend"
 for modulo in admin_aws api_aws auditoria_aws entrada identidades rds rfc servicios web_aws; do
   cp "backend/$modulo.py" "$tmp/app/backend/"
 done
-for sql in 01_catalogo 02_datos_catalogo 03_facturacion 04_procedimientos 06_operaciones 08_auditoria 09_identidades 10_permisos_runtime; do
+for sql in 01_catalogo 02_catalogo_base 02_datos_catalogo 03_facturacion 04_procedimientos 06_operaciones 08_auditoria 09_identidades 10_permisos_runtime; do
   cp "database/$sql.sql" "$tmp/app/database/"
 done
 for recurso in panel.html panel.css panel.js acceso-aws.js rfc.js; do
@@ -34,6 +34,16 @@ roles=()
 if [[ -n "${WEB_ROLE_NAME:-}" ]]; then roles+=("WebRoleName=$WEB_ROLE_NAME"); fi
 if [[ -n "${API_ROLE_NAME:-}" ]]; then roles+=("ApiRoleName=$API_ROLE_NAME"); fi
 if [[ -n "${ADMIN_ROLE_NAME:-}" ]]; then roles+=("AdminRoleName=$ADMIN_ROLE_NAME"); fi
+# Bastión de administración. Sin variables se usan la llave vockey de AWS Academy y SSH
+# desde cualquier red (solo con la llave). ORIGEN_SSH=203.0.113.7/32 lo limita a una IP.
+llave="${LLAVE_BASTION:-vockey}"
+if ! aws ec2 describe-key-pairs --key-names "$llave" >/dev/null 2>&1; then
+  echo "No existe el par de llaves EC2 \"$llave\" en us-east-1. En AWS Academy se llama vockey."
+  echo "Indica otro con: LLAVE_BASTION=nombre bash infra/desplegar.sh"
+  exit 1
+fi
+if [[ -n "${LLAVE_BASTION:-}" ]]; then roles+=("LlaveBastion=$LLAVE_BASTION"); fi
+if [[ -n "${ORIGEN_SSH:-}" ]]; then roles+=("OrigenSSH=$ORIGEN_SSH"); fi
 aws cloudformation deploy --stack-name "$pila" --template-file infra/cloudformation.json --parameter-overrides ArtifactBucket="$bucket" ArtifactKey="$key" "${roles[@]}" --tags Proyecto=FacturacionServicios --no-fail-on-empty-changeset
 # Una actualización puede encontrar la instancia de facturación detenida.
 for salida in Database IdentityDatabase; do
@@ -54,4 +64,5 @@ if [[ "$resultado" != None ]]; then echo "Inicialización pendiente. Revisar el 
 if [[ "${CREAR_CUENTAS_DEMO:-0}" == 1 ]]; then
   python3 infra/usuarios_demo.py
 fi
-aws cloudformation describe-stacks --stack-name "$pila" --query 'Stacks[0].Outputs[?OutputKey==`Url` || OutputKey==`Database` || OutputKey==`IdentityDatabase`].[OutputKey,OutputValue]' --output table
+aws cloudformation describe-stacks --stack-name "$pila" --query 'Stacks[0].Outputs[?OutputKey==`Url` || OutputKey==`Database` || OutputKey==`IdentityDatabase` || OutputKey==`BastionIp`].[OutputKey,OutputValue]' --output table
+echo "Bastión para DataGrip: bash infra/bastion.sh encender | datos | apagar. Guía: docs/datagrip.md"

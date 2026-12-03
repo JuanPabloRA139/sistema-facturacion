@@ -16,7 +16,7 @@ from pathlib import Path
 from backend.local import ROOT, ROLES, conectar, inicializar, operaciones
 
 ARCHIVOS = {"/":"panel.html","/panel.js":"panel.js","/panel.css":"panel.css","/rfc.js":"rfc.js"}
-LECTURAS = {"inicio","comprobante","saldos","auditoria"}
+LECTURAS = {"inicio","comprobante","saldos","auditoria","cierres"}
 MAX_CONEXIONES = 32
 MAX_SESIONES_POR_USUARIO = 8
 SEGUNDOS_SESION = 3600

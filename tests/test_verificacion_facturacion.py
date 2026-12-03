@@ -56,6 +56,19 @@ class VerificacionFacturacion(unittest.TestCase):
                          ("parcial", 5000, 6760))
         self.assertEqual(cartera[self.folio], recibo["saldo"])
 
+    def test_historial_conserva_la_retencion_y_el_total_al_cobrar(self):
+        self.db.execute("UPDATE impuestos_historico SET retencion = 0")
+        antes, = self.operar("inicio")["facturas"]
+        self.assertEqual((antes["id"], antes["retencion"], antes["total"]),
+                         (self.folio, 420, 11760))
+
+        pago = self.pagar(5000)
+        self.assertEqual(pago["saldo"], 6760)
+        despues, = self.operar("inicio", "auditor")["facturas"]
+        self.assertEqual((despues["id"], despues["retencion"], despues["total"], despues["estado"]),
+                         (self.folio, 420, 11760, "parcial"))
+        self.assertEqual(self.operar("inicio", "operador2")["facturas"], [])
+
     def test_reintento_de_pago_se_registra_una_vez(self):
         primero = self.pagar(5000)
         segundo = self.pagar(5000)

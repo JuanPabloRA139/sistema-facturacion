@@ -5,14 +5,32 @@ PILA = "facturacion-servicios-lab"
 REGION = "us-east-1"
 
 
-def ingreso_postgres(reglas, grupo_app):
-    """Todas las reglas entrantes deben apuntar al mismo grupo y puerto."""
+def ingreso_postgres(reglas, *grupos):
+    """Las reglas entrantes solo abren TCP 5432 y solo hacia los grupos autorizados:
+    la API y el bastión de administración. Ninguna regla admite rangos de IP."""
     return bool(reglas) and all(
         r.get("IpProtocol") == "tcp" and r.get("FromPort") == r.get("ToPort") == 5432
         and not any(r.get(k) for k in ("IpRanges", "Ipv6Ranges", "PrefixListIds"))
-        and {par["GroupId"] for par in r.get("UserIdGroupPairs", [])} == {grupo_app}
         for r in reglas
-    )
+    ) and {par["GroupId"] for r in reglas for par in r.get("UserIdGroupPairs", [])} == set(grupos)
+
+
+def bastion_acotado(grupo, grupo_db):
+    """El bastión solo recibe SSH y solo puede abrir conexiones a PostgreSQL de las bases."""
+    entrada, salida = grupo["IpPermissions"], grupo["IpPermissionsEgress"]
+    return (bool(entrada) and all(r.get("IpProtocol") == "tcp" and r.get("FromPort") == r.get("ToPort") == 22
+                                  and not r.get("UserIdGroupPairs") for r in entrada)
+            and bool(salida) and all(r.get("IpProtocol") == "tcp" and r.get("FromPort") == r.get("ToPort") == 5432
+                                     and not any(r.get(k) for k in ("IpRanges", "Ipv6Ranges", "PrefixListIds"))
+                                     and {p["GroupId"] for p in r.get("UserIdGroupPairs", [])} == {grupo_db}
+                                     for r in salida))
+
+
+def sin_salida_internet(tablas):
+    """Las subredes de las bases y de las Lambdas no tienen ruta a Internet."""
+    return bool(tablas) and not any(
+        ruta.get("GatewayId", "").startswith("igw-") or ruta.get("NatGatewayId")
+        for tabla in tablas for ruta in tabla.get("Routes", []))
 
 
 def listar(operacion, campo, *, marcador="NextToken", siguiente="NextToken", **parametros):
@@ -57,7 +75,8 @@ def main():
             for recurso in pagina["StackResourceSummaries"]:
                 ids[recurso["LogicalResourceId"]] = recurso["PhysicalResourceId"]
         return {"Database", "IdentityDatabase", "Http", "Web", "Api", "Admin", "Audit",
-                "DBGroup", "AppGroup", "Authorizer", "Users", "Client"} <= ids.keys()
+                "DBGroup", "AppGroup", "Authorizer", "Users", "Client",
+                "Bastion", "BastionGroup", "SubnetBastion", "SubnetA", "SubnetB"} <= ids.keys()
 
     comprobar("CloudFormation alcanzó un estado completo",
               lambda: cf.describe_stacks(StackName=PILA)["Stacks"][0]["StackStatus"]
@@ -78,9 +97,25 @@ def main():
         comprobar(f"{nombre}: PostgreSQL privado, cifrado, respaldo y grupo esperado",
                   lambda nombre=nombre: base_correcta(nombre))
     ec2 = sesion.client("ec2")
-    comprobar("Ingreso al grupo de RDS solo desde AppGroup por TCP 5432",
+    comprobar("Ingreso al grupo de RDS solo desde AppGroup y el bastión por TCP 5432",
               lambda: ingreso_postgres(ec2.describe_security_groups(
-                  GroupIds=[ids["DBGroup"]])["SecurityGroups"][0]["IpPermissions"], ids["AppGroup"]))
+                  GroupIds=[ids["DBGroup"]])["SecurityGroups"][0]["IpPermissions"],
+                  ids["AppGroup"], ids["BastionGroup"]))
+    comprobar("Subredes privadas sin ruta a Internet",
+              lambda: sin_salida_internet(ec2.describe_route_tables(Filters=[{
+                  "Name": "association.subnet-id", "Values": [ids["SubnetA"], ids["SubnetB"]]}])["RouteTables"]))
+    comprobar("Bastión: solo SSH de entrada y solo PostgreSQL de salida",
+              lambda: bastion_acotado(ec2.describe_security_groups(
+                  GroupIds=[ids["BastionGroup"]])["SecurityGroups"][0], ids["DBGroup"]))
+
+    def bastion_correcto():
+        maquina = ec2.describe_instances(InstanceIds=[ids["Bastion"]])["Reservations"][0]["Instances"][0]
+        return ("IamInstanceProfile" not in maquina
+                and maquina["MetadataOptions"]["HttpTokens"] == "required"
+                and maquina["SubnetId"] == ids["SubnetBastion"]
+                and {g["GroupId"] for g in maquina["SecurityGroups"]} == {ids["BastionGroup"]})
+
+    comprobar("Bastión sin rol IAM, con IMDSv2 y en su subred aparte", bastion_correcto)
 
     gateway = sesion.client("apigatewayv2")
 

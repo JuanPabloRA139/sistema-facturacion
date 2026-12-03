@@ -1,3 +1,4 @@
+import uuid
 import json
 import io
 import os
@@ -112,6 +113,36 @@ class FlujoHTTP(unittest.TestCase):
         self.assertTrue(ok("auditoria",{},"auditor"))
         self.assertEqual(ok("cierre",{"periodo":str(date.today()-timedelta(days=1))},"admin")["neto"],0)
         ok("salir",{});self.assertEqual(self.peticion("inicio",{},"operador")[0],401)
+
+    def test_gestion_de_clientes_catalogo_y_tasas(self):
+        rechazo=(400,404,409)
+        def ok(a,p,u="operador"):
+            codigo,r=self.peticion(a,p,u)[:2]
+            self.assertEqual(codigo,200,(a,r));return r
+        c=ok("cliente",{"nombre":"Cliente para editar"})["cliente"]
+        ok("editar_cliente",{"cliente":c,"nombre":"Cliente editado","rfc":"edi010101ab1"})
+        fila=next(x for x in ok("inicio",{})["clientes"] if x["id"]==c)
+        self.assertEqual((fila["nombre"],fila["rfc"],fila["activo"]),("Cliente editado","EDI010101AB1",True))
+        self.assertIn(self.peticion("editar_cliente",{"cliente":c,"nombre":"Ajeno"},"operador2")[0],rechazo)
+        self.assertEqual(self.peticion("editar_cliente",{"cliente":c},"auditor")[0],403)
+        ok("estado_cliente",{"cliente":c,"activo":False})
+        self.assertIn(self.peticion("emitir",{"clave":str(uuid.uuid4()),"cliente":c,"conceptos":[{"servicio":1,"cantidad":1}],
+                                                 "total_esperado":11760},"operador")[0],rechazo)
+        ok("estado_cliente",{"cliente":c,"activo":True})
+        ok("emitir",{"clave":str(uuid.uuid4()),"cliente":c,"conceptos":[{"servicio":1,"cantidad":1}],"total_esperado":11760})
+        self.assertIn(self.peticion("eliminar_cliente",{"cliente":c},"operador")[0],rechazo)
+        vacio=ok("cliente",{"rfc":"VAC010101AB1"})["cliente"]
+        self.assertTrue(ok("eliminar_cliente",{"cliente":vacio})["eliminado"])
+        nuevo=ok("servicio",{"nombre":"Servicio de prueba","precio":12345},"admin")
+        self.assertIn(self.peticion("servicio",{"nombre":"Servicio de prueba","precio":100},"admin")[0],rechazo)
+        self.assertEqual(self.peticion("servicio",{"nombre":"Otro","precio":100},"operador")[0],403)
+        self.assertIn(nuevo["servicio"],[x["id"] for x in ok("inicio",{},"admin")["servicios"]])
+        ok("caracteristica",{"nombre":"Característica de prueba"},"admin")
+        manana=str(date.today()+timedelta(days=1))
+        historial=ok("tasas",{"desde":manana,"iva":1600,"retencion":1067},"admin")
+        self.assertEqual(historial[0],{"desde":manana,"iva":1600,"retencion":1067})
+        self.assertEqual(self.peticion("tasas",{"desde":"2000-01-02","iva":1600,"retencion":400},"admin")[0],400)
+        self.assertIsInstance(ok("cierres",{},"auditor"),list)
 
     def test_importe_confirmado_y_reintentos(self):
         def hacer(accion, p):

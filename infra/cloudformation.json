@@ -31,6 +31,24 @@
       "MaxLength": 64,
       "AllowedPattern": "[A-Za-z0-9_+=,.@-]+",
       "Description": "Nombre del rol IAM existente para Lambda Admin (sin ruta)."
+    },
+    "LlaveBastion": {
+      "Type": "String",
+      "Default": "vockey",
+      "MinLength": 1,
+      "MaxLength": 255,
+      "Description": "Par de llaves EC2 existente para entrar al bastión por SSH. En AWS Academy se llama vockey."
+    },
+    "OrigenSSH": {
+      "Type": "String",
+      "Default": "0.0.0.0/0",
+      "AllowedPattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$",
+      "Description": "Red desde la que se permite SSH al bastión, en formato CIDR. Por ejemplo 201.141.20.7/32."
+    },
+    "ImagenBastion": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+      "Description": "Imagen de Amazon Linux 2023 para el bastión."
     }
   },
   "Resources": {
@@ -612,6 +630,9 @@
             },
             "IDENTITY_MASTER_SECRET": {
               "Ref": "IdentityMasterSecret"
+            },
+            "CONSULTA_SECRET": {
+              "Ref": "ConsultaSecret"
             }
           }
         },
@@ -724,6 +745,237 @@
         },
         "AutoMinorVersionUpgrade": true
       }
+    },
+    "Gateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "facturacion-bastion"
+          }
+        ]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "Gateway"
+        }
+      }
+    },
+    "SubnetBastion": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::GetAtt": [
+            "SubnetA",
+            "AvailabilityZone"
+          ]
+        },
+        "CidrBlock": "10.74.0.128/28",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "facturacion-bastion"
+          }
+        ]
+      }
+    },
+    "RoutesBastion": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "facturacion-bastion"
+          }
+        ]
+      }
+    },
+    "RutaBastionInternet": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "RoutesBastion"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "Gateway"
+        }
+      }
+    },
+    "AssocBastion": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "RoutesBastion"
+        },
+        "SubnetId": {
+          "Ref": "SubnetBastion"
+        }
+      }
+    },
+    "BastionGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "facturacion Bastion",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": {
+              "Ref": "OrigenSSH"
+            },
+            "Description": "SSH de administracion"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "DestinationSecurityGroupId": {
+              "Ref": "DBGroup"
+            },
+            "Description": "Solo PostgreSQL de las bases"
+          }
+        ]
+      }
+    },
+    "DBIngresoBastion": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "DBGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 5432,
+        "ToPort": 5432,
+        "SourceSecurityGroupId": {
+          "Ref": "BastionGroup"
+        },
+        "Description": "Consultas de administracion por el bastion"
+      }
+    },
+    "Bastion": {
+      "Type": "AWS::EC2::Instance",
+      "DependsOn": "RutaBastionInternet",
+      "Properties": {
+        "InstanceType": "t3.micro",
+        "ImageId": {
+          "Ref": "ImagenBastion"
+        },
+        "KeyName": {
+          "Ref": "LlaveBastion"
+        },
+        "SubnetId": {
+          "Ref": "SubnetBastion"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "BastionGroup"
+          }
+        ],
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled",
+          "HttpPutResponseHopLimit": 1
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 8,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": [
+              "#!/bin/bash\n# El bastion solo reenvia conexiones hacia las dos bases del proyecto.\ncat > /etc/ssh/sshd_config.d/10-bastion.conf <<'CONF'\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nX11Forwarding no\nAllowAgentForwarding no\nAllowTcpForwarding local\nGatewayPorts no\nPermitTunnel no\nPermitOpen ${Facturacion}:5432 ${Identidades}:5432\nClientAliveInterval 60\nCONF\n# Si la configuración no es válida se descarta, para no dejar el bastión sin SSH.\nif ! sshd -t; then rm -f /etc/ssh/sshd_config.d/10-bastion.conf; fi\nsystemctl restart sshd\n",
+              {
+                "Facturacion": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                },
+                "Identidades": {
+                  "Fn::GetAtt": [
+                    "IdentityDatabase",
+                    "Endpoint.Address"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "facturacion-bastion"
+          }
+        ]
+      }
+    },
+    "BastionIp": {
+      "Type": "AWS::EC2::EIP",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "Domain": "vpc",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "facturacion-bastion"
+          }
+        ]
+      }
+    },
+    "BastionIpAssoc": {
+      "Type": "AWS::EC2::EIPAssociation",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "BastionIp",
+            "AllocationId"
+          ]
+        },
+        "InstanceId": {
+          "Ref": "Bastion"
+        }
+      }
+    },
+    "ConsultaSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "Usuario de solo lectura para consultas de administracion en ambas bases",
+        "GenerateSecretString": {
+          "SecretStringTemplate": "{\"username\":\"consulta_lectura\"}",
+          "GenerateStringKey": "password",
+          "PasswordLength": 32,
+          "ExcludePunctuation": true
+        }
+      }
     }
   },
   "Outputs": {
@@ -755,6 +1007,38 @@
     "IdentityDatabase": {
       "Value": {
         "Ref": "IdentityDatabase"
+      }
+    },
+    "BastionIp": {
+      "Value": {
+        "Ref": "BastionIp"
+      },
+      "Description": "IP fija del bastion para el tunel SSH de DataGrip."
+    },
+    "Bastion": {
+      "Value": {
+        "Ref": "Bastion"
+      }
+    },
+    "FacturacionHost": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Database",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "IdentidadesHost": {
+      "Value": {
+        "Fn::GetAtt": [
+          "IdentityDatabase",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "ConsultaSecret": {
+      "Value": {
+        "Ref": "ConsultaSecret"
       }
     }
   }

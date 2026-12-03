@@ -21,6 +21,26 @@ def respuesta(codigo, datos):
             "body": json.dumps(datos, ensure_ascii=False, default=serializar)}
 
 
+# Mensajes que los procedimientos almacenados lanzan con RAISE EXCEPTION. Todos los escribe
+# el proyecto; algunos se reformulan para que la persona sepa qué hacer.
+MENSAJES_SQL = {
+    "Acceso denegado": "Tu rol no permite esta operación.",
+    "Periodo en curso": "El periodo debe haber terminado.",
+    "Hay pagos aplicados": "Solo se pueden cancelar facturas sin pagos registrados.",
+    "Pago incompatible con el saldo": "El pago supera el saldo pendiente o la factura no admite pagos.",
+    "Referencia utilizada con otro importe": "Esa referencia ya se usó en esta factura con otro importe.",
+    "El periodo del movimiento ya está cerrado": "Ese periodo ya está cerrado y no admite movimientos.",
+    "La clave ya corresponde a otra solicitud": "La emisión cambió. Revisa el resumen y confirma nuevamente.",
+}
+
+
+def mensaje_sql(texto):
+    texto = (texto or "").strip()
+    if not texto:
+        return "La operación entra en conflicto con los datos actuales."
+    return MENSAJES_SQL.get(texto, texto if texto.endswith(".") else texto + ".")
+
+
 def handler(event, context):
     request = event.get("requestContext", {})
     claims = request.get("authorizer", {}).get("jwt", {}).get("claims", {})
@@ -56,7 +76,7 @@ def handler(event, context):
                 salida = ejecutar(repo, rol, accion, datos)
                 resultado = respuesta(200, salida)
             db.commit()
-            if accion in {"emitir","pago","cancelar","tarifa","auditoria"}:
+            if accion in {"emitir","pago","cancelar","tarifa","tasas","auditoria"}:
                 from backend.auditoria_aws import exportar, recientes
                 try:
                     enviados = exportar(db, tiempo_restante=context.get_remaining_time_in_millis)
@@ -69,15 +89,24 @@ def handler(event, context):
         return respuesta(409, {"error": str(exc)})
     except PermissionError:
         return respuesta(403, {"error": "Acceso denegado."})
-    except ValueError:
-        return respuesta(400, {"error": "Revisa los datos de la operación."})
+    except ValueError as exc:
+        # Los ValueError de las validaciones del proyecto llevan un mensaje para la persona;
+        # otros tipos derivados (formatos internos) reciben el mensaje genérico.
+        mensaje = str(exc) if type(exc) is ValueError and str(exc) else "Revisa los datos de la operación."
+        return respuesta(400, {"error": mensaje})
     except Exception as error:
         # pg8000 incluye el SQLSTATE en la clave C. Los detalles internos no salen en la respuesta.
         diagnostico = error.args[0] if error.args and isinstance(error.args[0], dict) else {}
         codigo = diagnostico.get("C", "")
         if codigo == "P0002":
             return respuesta(404, {"error": "Registro no disponible."})
-        if codigo.startswith("23") or codigo == "P0001":
-            return respuesta(409, {"error": "La operación entra en conflicto con los datos actuales."})
+        if codigo == "P0001":
+            return respuesta(409, {"error": mensaje_sql(diagnostico.get("M", ""))})
+        if codigo == "23505":
+            return respuesta(409, {"error": "Ya existe un registro con esos datos, por ejemplo un cliente con el mismo RFC o nombre."})
+        if codigo == "23503":
+            return respuesta(409, {"error": "No se puede: el registro está en uso por otros datos."})
+        if codigo.startswith("23"):
+            return respuesta(409, {"error": "Los datos no cumplen las reglas del sistema."})
         print("Error de servicio", getattr(context, "aws_request_id", ""), type(error).__name__)
         return respuesta(503, {"error": "Servicio temporalmente no disponible."})

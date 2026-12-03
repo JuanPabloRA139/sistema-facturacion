@@ -21,12 +21,14 @@
 <article class="documento">
 <div class="cab">
 <h2>Factura</h2><span class="pill">Borrador</span></div>
+<label>Buscar cliente<input id="filtro-cliente" type="search" placeholder="Nombre o RFC" autocomplete="off" aria-controls="cliente"></label>
 <label>Cliente<select id="cliente" aria-label="Cliente"></select></label>
 <div class="cab conceptos">
 <h3>Conceptos</h3><button id="abrir-concepto" type="button">+ Agregar concepto</button></div>
 <form id="agregar" class="editor" hidden>
 <label>Servicio<select id="servicio" required></select></label>
-<label>Cantidad<input id="cantidad" type="number" min="1" max="999" value="1" required></label><button>Agregar</button></form>
+<label>Cantidad<input id="cantidad" type="number" min="1" max="999" value="1" required></label><button>Agregar</button>
+<p id="detalle-servicio" class="nota" aria-live="polite"></p></form>
 <div class="scroll">
 <table class="detalle">
 <thead><tr><th>Descripción</th><th>Cant.</th><th>Precio unitario</th><th>Importe</th><th aria-label="Acciones"></th></tr></thead>
@@ -38,20 +40,33 @@
 <div><dt>Subtotal</dt><dd id="subtotal"></dd></div>
 <div><dt>Descuento</dt><dd id="descuento"></dd></div>
 <div><dt id="et-iva">IVA</dt><dd id="iva"></dd></div>
-<div><dt id="et-retencion">Retención</dt><dd id="retencion"></dd></div></dl>
+<div><dt id="et-retencion">ISR retenido</dt><dd id="retencion"></dd></div></dl>
 <div class="total"><span>Total a facturar</span><p><strong id="total"></strong> <small>MXN</small></p></div><button id="emitir" class="primario" disabled>Emitir factura</button></aside></div></section>
 <section id="clientes" hidden>
 <h1>Clientes</h1>
-<article>
-<h2>Alta de cliente</h2>
+<article id="sec-alta">
+<h2 id="titulo-alta">Alta de cliente</h2>
 <form id="alta">
-<label>Nombre o razón social<input name="nombre" maxlength="100" required></label>
-<label>RFC<input name="rfc" aria-describedby="ayuda-rfc" spellcheck="false" maxlength="13" required autocapitalize="characters"></label><button class="primario">Guardar cliente</button></form><small id="ayuda-rfc">Se valida la estructura del RFC y su fecha.</small></article></section>
+<label>Nombre o razón social<input name="nombre" maxlength="100" aria-describedby="ayuda-rfc"></label>
+<label>RFC<input name="rfc" aria-describedby="ayuda-rfc" spellcheck="false" maxlength="13" autocapitalize="characters"></label>
+<div class="botones"><button class="primario" id="guardar-cliente">Guardar cliente</button><button type="button" id="cancelar-edicion" hidden>Cancelar edición</button></div></form><small id="ayuda-rfc">Escribe el nombre, el RFC o ambos. Si capturas el RFC, se valida su estructura y su fecha.</small></article>
+<article>
+<div class="cab"><h2>Clientes guardados</h2><span id="conteo-clientes" class="pill"></span></div>
+<p class="nota">Un operador ve y administra solo los clientes que registró. Un cliente sin facturas se puede eliminar; uno con facturas se desactiva para conservar su historial y deja de aparecer al facturar.</p>
+<label class="buscador">Buscar<input id="buscar-clientes" type="search" placeholder="Nombre o RFC" autocomplete="off"></label>
+<div id="lista-clientes" class="scroll lista"></div></article></section>
 <section id="historial" hidden>
 <h1>Facturas y pagos</h1>
 <article>
-<h2>Facturas recientes</h2>
-<div id="facturas" class="scroll"></div></article>
+<div class="cab"><h2>Facturas</h2><span id="conteo-facturas" class="pill"></span></div>
+<form id="filtros-facturas" class="filtros">
+<label>Cliente o folio<input name="texto" type="search" placeholder="Buscar" autocomplete="off"></label>
+<label>Estado<select name="estado" class="fija"><option value="">Todos</option><option value="emitida">Emitida</option><option value="parcial">Pago parcial</option><option value="pagada">Pagada</option><option value="cancelada">Cancelada</option></select></label>
+<label>Desde<input name="desde" type="date"></label>
+<label>Hasta<input name="hasta" type="date"></label>
+<div class="botones"><button type="reset">Limpiar filtros</button><button type="button" id="csv-facturas">Descargar CSV</button></div></form>
+<small>Importes en MXN · Se consideran las 500 facturas más recientes.</small>
+<div id="facturas" class="scroll lista"></div></article>
 <article id="sec-cobro">
 <h2>Registrar pago</h2>
 <form id="cobro">
@@ -66,9 +81,18 @@
 <section id="reportes" hidden>
 <h1>Reportes</h1>
 <article>
-<h2>Consultas</h2><button id="antiguedad">Saldos y vencimientos</button> <button id="eventos">Eventos de auditoría</button></article>
+<h2>Consultas</h2>
+<div class="consultas">
+<div><button id="antiguedad">Saldos y vencimientos</button>
+<p class="nota">Las facturas que todavía tienen dinero pendiente: cliente, fecha límite de pago, días de atraso y cuánto falta por cobrar. Las facturas pagadas o canceladas no aparecen.</p></div>
+<div id="bloque-eventos"><button id="eventos">Eventos de auditoría</button>
+<p class="nota">La bitácora de los últimos 100 movimientos: quién emitió, cobró o canceló una factura y quién cambió una tarifa o los impuestos, con fecha y hora.</p></div>
+<div id="bloque-cierres"><button id="ver-cierres">Cierres generados</button>
+<p class="nota">Los cierres de periodo que ya se generaron, con el importe neto que quedó como cifra oficial.</p></div></div>
+<p class="nota">Cada consulta se puede descargar en CSV para abrirla en Excel.</p></article>
 <article id="sec-cerrar">
 <h2>Cierre de periodo</h2>
+<p class="nota">Suma lo facturado en un mes o en un día que ya terminó, restando las cancelaciones, y lo guarda como cifra oficial. No incluye los pagos. Escribe <strong>2026-11</strong> para un mes completo o <strong>2026-11-30</strong> para un solo día. Una vez generado, el cierre de ese periodo ya no cambia.</p>
 <form id="cerrar">
 <label>Periodo terminado<input name="periodo" placeholder="AAAA-MM o AAAA-MM-DD" maxlength="10" required></label><button>Generar cierre</button></form></article></section>
 <section id="catalogo" hidden>
@@ -79,10 +103,34 @@
 <label>Servicio<select name="servicio" required></select></label>
 <label>Nueva tarifa en MXN<input name="pesos" type="number" inputmode="decimal" min=".01" max="100000" step=".01" required></label><button>Guardar tarifa</button></form></article>
 <article>
-<h2>Asignar características</h2>
+<h2>Características de los servicios</h2>
+<p class="nota">Selecciona uno o varios servicios y una o varias características (Ctrl + clic, o Cmd + clic en Mac). Puedes agregarlas o quitarlas cuantas veces lo necesites.</p>
 <form id="lote">
-<label>Servicios<select multiple size="5" name="servicios" required></select></label>
-<label>Características<select multiple size="5" name="caracteristicas" required></select></label><button>Asignar selección</button></form></article></section></div>
+<label>Servicios<select multiple size="6" name="servicios" required></select></label>
+<label>Características<select multiple size="6" name="caracteristicas" required></select></label>
+<div class="botones"><button name="modo" value="asignar">Asignar selección</button><button name="modo" value="quitar">Quitar selección</button></div></form>
+<p id="actuales" class="nota" aria-live="polite"></p></article>
+<article>
+<h2>Agregar al catálogo</h2>
+<p class="nota">Los servicios nuevos aparecen de inmediato al facturar. El código interno se asigna solo.</p>
+<form id="nuevo-servicio">
+<label>Nombre del servicio<input name="nombre" maxlength="100" required></label>
+<label>Precio en MXN<input name="pesos" type="number" inputmode="decimal" min=".01" max="100000" step=".01" required></label><button class="primario">Agregar servicio</button></form>
+<form id="nueva-caracteristica">
+<label>Nombre de la característica<input name="nombre" maxlength="100" required></label><button>Agregar característica</button></form></article>
+<article id="sec-tasas">
+<h2>IVA y retención de ISR</h2>
+<p class="nota">Las tasas nuevas se aplican a las facturas emitidas desde la fecha indicada (hoy o una fecha futura). Las facturas anteriores conservan sus tasas.</p>
+<p id="tasas-vigentes" class="vigentes"></p>
+<form id="tasas">
+<label>Aplicar desde<input name="desde" type="date" required></label>
+<label>IVA (%)<input name="iva" type="number" inputmode="decimal" min="0" max="100" step=".01" required></label>
+<label>Retención de ISR (%)<input name="retencion" type="number" inputmode="decimal" min="0" max="100" step=".01" required></label><button>Guardar tasas</button></form>
+<div id="historial-tasas" class="scroll"></div></article>
+<article>
+<h2>Servicios del catálogo</h2>
+<p class="nota">Cada servicio con su precio actual y las características que tiene asignadas.</p>
+<div id="tabla-catalogo" class="scroll lista"></div></article></section></div>
 <article id="salida" hidden>
 <h2 id="titulo"></h2>
 <div id="resultado" class="scroll"></div></article></main></div>

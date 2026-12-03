@@ -8,8 +8,26 @@ import boto3
 from backend.rds import conectar
 from backend.identidades import guardar_rol
 
-SCRIPTS = ["01_catalogo","02_datos_catalogo","03_facturacion","04_procedimientos","06_operaciones","08_auditoria"]
+SCRIPTS = ["01_catalogo","02_catalogo_base","02_datos_catalogo","03_facturacion","04_procedimientos","06_operaciones","08_auditoria"]
 SQL_DIR = Path(__file__).resolve().parents[1] / "database"
+
+
+def usuario_lectura(cur):
+    """Cuenta para consultas de administración desde DataGrip, a través del bastión.
+    Solo puede leer tablas: no ejecuta procedimientos ni modifica datos."""
+    secreto = os.environ.get("CONSULTA_SECRET")
+    if not secreto:
+        return
+    clave = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=secreto)["SecretString"])["password"]
+    cur.execute("SELECT 1 FROM pg_roles WHERE rolname='consulta_lectura'")
+    if not cur.fetchone():
+        cur.execute("CREATE ROLE consulta_lectura LOGIN CONNECTION LIMIT 5")
+    cur.execute("SELECT quote_literal(%s::text)", (clave,))
+    cur.execute("ALTER ROLE consulta_lectura PASSWORD " + cur.fetchone()[0])
+    cur.execute("ALTER ROLE consulta_lectura SET default_transaction_read_only = on")
+    cur.execute("ALTER ROLE consulta_lectura SET statement_timeout = '60s'")
+    cur.execute("GRANT USAGE ON SCHEMA public TO consulta_lectura")
+    cur.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO consulta_lectura")
 
 
 def autorizar(db, cur, usuario, rol):
@@ -17,6 +35,8 @@ def autorizar(db, cur, usuario, rol):
         raise ValueError("Rol desconocido")
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (usuario,))
     guardar_rol(cur, usuario, rol)
+    # Clientes ficticios de práctica para las cuentas que facturan. Solo la primera vez.
+    cur.execute("SELECT sembrar_clientes_muestra(%s)", (usuario,))
     with closing(conectar("IDENTITY_MASTER_SECRET", identidad=True)) as identidad:
         with closing(identidad.cursor()) as destino:
             guardar_rol(destino, usuario, rol)
@@ -36,6 +56,7 @@ def inicializar_directorio(origen):
         cur.execute("ALTER ROLE identidad_lectura PASSWORD " + cur.fetchone()[0])
         cur.execute("GRANT USAGE ON SCHEMA public TO identidad_lectura")
         cur.execute("GRANT SELECT ON usuarios_roles TO identidad_lectura")
+        usuario_lectura(cur)
         cur.execute("""INSERT INTO migraciones VALUES ('directorio_inicial')
                        ON CONFLICT DO NOTHING RETURNING nombre""")
         if cur.fetchone():
@@ -66,6 +87,7 @@ def handler(event, context):
         literal=cur.fetchone()[0]
         cur.execute("ALTER ROLE facturacion_app PASSWORD "+literal)
         cur.execute((SQL_DIR / "10_permisos_runtime.sql").read_text(encoding="utf-8-sig"))
+        usuario_lectura(cur)
         cur.execute("""SELECT (SELECT count(*) FROM servicios), (SELECT count(*) FROM caracteristicas),
                        (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                         WHERE n.nspname='public' AND p.prokind='p')""")

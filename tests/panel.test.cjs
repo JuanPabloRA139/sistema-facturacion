@@ -142,6 +142,49 @@ test('Los importes monetarios se convierten exactamente a centavos',async()=>{
   for(const s of ['1.005','1e3','-1',''])assert.throws(()=>ejecutar('centavos('+JSON.stringify(s)+')'));
 });
 
+test('El ISR del resumen, del comprobante y del historial conserva el importe en centavos',async()=>{
+  const {control,contexto,ejecutar}=await panel();
+  function elemento(){
+    return {hijos:[],append(...hijos){this.hijos.push(...hijos);},setAttribute(){},
+      insertCell(){const celda=elemento();this.append(celda);return celda;},
+      insertRow(){const fila=elemento();fila.cells=fila.hijos;this.append(fila);return fila;},
+      createTHead(){this.cabecera=elemento();return this.cabecera;},
+      createTBody(){this.cuerpo=elemento();return this.cuerpo;}};
+  }
+  contexto.document.createElement=elemento;
+  Object.assign(control('lineas'),elemento());
+  control('tarifas').elements={};control('lote').elements={};
+  control('facturas').replaceChildren=tabla=>{control('facturas').tabla=tabla;};
+  control('resultado').replaceChildren=detalle=>{control('resultado').detalle=detalle;};
+  control('salida').scrollIntoView=()=>{};
+  const factura={id:7,fecha:'2026-11-21',estado:'emitida',conceptos:[],cliente_nombre:'Cliente',rfc:'XAXX010101000',
+    subtotal:10500,descuento:0,iva:1680,retencion:420,total:11760,pagado:0,saldo:11760};
+  contexto.inicio={servicios:[{id:1,nombre:'Servicio',precio:10500}],tasas:{retencion:400,iva:1600},facturas:[]};
+  contexto.factura=factura;
+  await ejecutar('opciones=()=>{};api=async()=>inicio;conceptos=[{servicio:1,cantidad:1}];recargar()');
+  assert.equal(control('et-retencion').textContent,'ISR retenido (4 %)');
+  assert.equal(control('retencion').textContent,'-$4.20');
+  assert.equal(control('total').textContent,'$117.60');
+  const vacia=control('facturas').tabla.cuerpo.hijos[0].cells[0];
+  assert.equal(vacia.textContent,'Sin registros.');
+  assert.equal(vacia.colSpan,10);
+  contexto.inicio.facturas=[factura,{...factura,retencion:0},{...factura,retencion:undefined}];
+  await ejecutar('recargar()');
+  const tabla=control('facturas').tabla;
+  assert.deepEqual(tabla.cabecera.hijos[0].cells.map(c=>c.textContent),
+    ['Folio','Fecha','Cliente','Subtotal','IVA','ISR retenido','Total','Saldo pendiente','Estado','Ver comprobante']);
+  const [emitida,cero,ausente]=tabla.cuerpo.hijos;
+  assert.deepEqual(emitida.cells.slice(0,9).map(c=>c.textContent),
+    [7,'2026-11-21','—','$105.00','$16.80','$4.20','$117.60','$117.60','Emitida']);
+  assert.equal(emitida.cells[9].hijos[0].textContent,'Ver comprobante');
+  assert.equal(cero.cells[5].textContent,'$0.00');
+  assert.equal(ausente.cells[5].textContent,'—');
+  ejecutar('verFactura(factura)');
+  const detalle=control('resultado').detalle.hijos;
+  const renglones=detalle.filter(n=>n.cuerpo).flatMap(t=>t.cuerpo.hijos.map(f=>f.cells.map(c=>c.textContent).join(' · ')));
+  assert.equal(renglones.filter(r=>r==='ISR retenido · $4.20').length,1);
+  assert.equal(JSON.parse(detalle.at(-1).hijos[1].textContent).retencion,420);
+});
 
 test('Una sesión aceptada puede recargar el panel sin volver a enviar la clave', async()=>{
   const {control,contexto,ejecutar}=await panel();
