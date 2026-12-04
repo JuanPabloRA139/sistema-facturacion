@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Facturación y servicios",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "description": "API detrás de API Gateway. Requiere un token de acceso de Cognito. Los importes se expresan en centavos de MXN y las tasas en puntos base. Las solicitudes usan objetos JSON UTF-8 de hasta 32768 bytes, con nombres de campo únicos y cantidades enteras. Los textos se validan tras recortar espacios en sus extremos. Se rechazan los caracteres de control."
   },
   "security": [
@@ -99,6 +99,14 @@
             "format": "int64",
             "minimum": 0,
             "description": "Centavos de MXN."
+          },
+          "caracteristicas": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Identificadores de las características asignadas al servicio."
           }
         },
         "additionalProperties": false
@@ -108,6 +116,7 @@
         "required": [
           "id",
           "fecha",
+          "retencion",
           "total",
           "estado"
         ],
@@ -121,6 +130,12 @@
             "type": "string",
             "format": "date"
           },
+          "retencion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "ISR retenido al emitir la factura, en centavos de MXN."
+          },
           "total": {
             "type": "integer",
             "format": "int64",
@@ -129,6 +144,31 @@
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoFactura"
+          },
+          "cliente": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre del cliente, o su RFC si no tiene nombre."
+          },
+          "subtotal": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Centavos de MXN."
+          },
+          "iva": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Centavos de MXN."
+          },
+          "saldo": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Centavos de MXN pendientes de cobro. Cero en facturas canceladas."
           }
         },
         "additionalProperties": false
@@ -188,7 +228,7 @@
           "clientes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Catalogo"
+              "$ref": "#/components/schemas/ClientePanel"
             },
             "maxItems": 500
           },
@@ -198,6 +238,11 @@
               "$ref": "#/components/schemas/ResumenFactura"
             },
             "maxItems": 100
+          },
+          "total_clientes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Clientes visibles para la cuenta. La lista muestra hasta 500."
           }
         },
         "additionalProperties": false
@@ -255,10 +300,16 @@
             "format": "date"
           },
           "cliente_nombre": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rfc": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "estado": {
             "$ref": "#/components/schemas/EstadoFactura"
@@ -312,6 +363,37 @@
             },
             "maxItems": 30,
             "minItems": 1
+          },
+          "pagos": {
+            "type": "array",
+            "description": "Pagos aplicados, en orden de registro.",
+            "items": {
+              "type": "object",
+              "required": [
+                "referencia",
+                "importe",
+                "registrado"
+              ],
+              "properties": {
+                "referencia": {
+                  "type": "string"
+                },
+                "importe": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1,
+                  "description": "Centavos de MXN."
+                },
+                "registrado": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
@@ -406,6 +488,37 @@
           "pago_duplicado": {
             "type": "boolean",
             "description": "Verdadero si ya existía el mismo pago en este folio."
+          },
+          "pagos": {
+            "type": "array",
+            "description": "Pagos aplicados, en orden de registro.",
+            "items": {
+              "type": "object",
+              "required": [
+                "referencia",
+                "importe",
+                "registrado"
+              ],
+              "properties": {
+                "referencia": {
+                  "type": "string"
+                },
+                "importe": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1,
+                  "description": "Centavos de MXN."
+                },
+                "registrado": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
@@ -437,6 +550,13 @@
             "format": "int64",
             "minimum": 0,
             "description": "Centavos de MXN."
+          },
+          "cliente": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nombre del cliente, o su RFC si no tiene nombre."
           }
         },
         "additionalProperties": false
@@ -529,6 +649,40 @@
           }
         },
         "additionalProperties": false
+      },
+      "ClientePanel": {
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "rfc",
+          "activo"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "nombre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rfc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activo": {
+            "type": "boolean",
+            "description": "Falso si el cliente está desactivado."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Cliente visible para la cuenta. Tiene nombre, RFC o ambos."
       }
     },
     "responses": {
@@ -727,25 +881,23 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "nombre",
-                  "rfc"
-                ],
                 "properties": {
                   "nombre": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 100
+                    "maxLength": 100,
+                    "description": "Opcional si se envía el RFC."
                   },
                   "rfc": {
                     "type": "string",
                     "minLength": 12,
                     "maxLength": 13,
-                    "description": "Se quitan los espacios de los extremos y se convierte a mayúsculas. Se revisan la estructura del RFC y la fecha de calendario.",
+                    "description": "Opcional si se envía el nombre. Se quitan los espacios de los extremos y se convierte a mayúsculas. Se revisan la estructura del RFC y la fecha de calendario.",
                     "example": "ZETA000229AB1"
                   }
                 },
-                "additionalProperties": false
+                "additionalProperties": false,
+                "minProperties": 1
               }
             }
           }
@@ -803,7 +955,7 @@
             "$ref": "#/components/responses/ServicioOcupado"
           }
         },
-        "description": "Operador y administrador."
+        "description": "Operador y administrador. Se requiere el nombre, el RFC o ambos. Sin RFC, el nombre no puede repetirse en la cartera del responsable."
       }
     },
     "/api/emitir": {
@@ -1470,6 +1622,105 @@
         "description": "Administrador. Se cuentan los pares solicitados, incluidos los ya existentes."
       }
     },
+    "/api/quitar": {
+      "post": {
+        "summary": "Retiro masivo de características",
+        "operationId": "quitar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "servicios",
+                  "caracteristicas"
+                ],
+                "properties": {
+                  "servicios": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000000
+                    },
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  },
+                  "caracteristicas": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000000
+                    },
+                    "maxItems": 50,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "retiros_solicitados"
+                  ],
+                  "properties": {
+                    "retiros_solicitados": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 5000
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador. Quita cada par servicio-característica solicitado; los pares que no existían se ignoran."
+      }
+    },
     "/api/tarifa": {
       "post": {
         "summary": "Cambio auditado de precio",
@@ -1628,6 +1879,668 @@
           }
         },
         "description": "Administrador y auditor. Devuelve los eventos recientes disponibles en el índice de DynamoDB."
+      }
+    },
+    "/api/editar_cliente": {
+      "post": {
+        "summary": "Editar un cliente",
+        "operationId": "editar_cliente",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cliente"
+                ],
+                "properties": {
+                  "cliente": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "nombre": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "rfc": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 13,
+                    "description": "RFC de persona moral (12) o física (13). Se guarda en mayúsculas."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cliente"
+                  ],
+                  "properties": {
+                    "cliente": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador u operador dueño del cliente. Envía el nombre, el RFC o ambos; un campo nulo queda vacío."
+      }
+    },
+    "/api/estado_cliente": {
+      "post": {
+        "summary": "Activar o desactivar un cliente",
+        "operationId": "estado_cliente",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cliente",
+                  "activo"
+                ],
+                "properties": {
+                  "cliente": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "activo": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cliente",
+                    "activo"
+                  ],
+                  "properties": {
+                    "cliente": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "activo": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador u operador dueño. Un cliente desactivado conserva sus facturas, pero no puede recibir facturas nuevas."
+      }
+    },
+    "/api/eliminar_cliente": {
+      "post": {
+        "summary": "Eliminar un cliente sin facturas",
+        "operationId": "eliminar_cliente",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cliente"
+                ],
+                "properties": {
+                  "cliente": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cliente",
+                    "eliminado"
+                  ],
+                  "properties": {
+                    "cliente": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "eliminado": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador u operador dueño. Si el cliente tiene facturas responde 409 y se debe desactivar."
+      }
+    },
+    "/api/servicio": {
+      "post": {
+        "summary": "Agregar un servicio al catálogo",
+        "operationId": "servicio",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "nombre",
+                  "precio"
+                ],
+                "properties": {
+                  "nombre": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "precio": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000000,
+                    "description": "Centavos de MXN"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "servicio",
+                    "nombre",
+                    "precio"
+                  ],
+                  "properties": {
+                    "servicio": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "nombre": {
+                      "type": "string"
+                    },
+                    "precio": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1,
+                      "description": "Centavos de MXN."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador. El código se asigna en orden (S1, S2…). El nombre no puede repetirse."
+      }
+    },
+    "/api/caracteristica": {
+      "post": {
+        "summary": "Agregar una característica",
+        "operationId": "caracteristica",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "nombre"
+                ],
+                "properties": {
+                  "nombre": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "caracteristica",
+                    "nombre"
+                  ],
+                  "properties": {
+                    "caracteristica": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "nombre": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador. El código se asigna en orden (C1, C2…). Después se asigna a servicios con /api/asignar."
+      }
+    },
+    "/api/cierres": {
+      "post": {
+        "summary": "Historial de cierres",
+        "operationId": "cierres",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "periodo",
+                      "neto",
+                      "generado"
+                    ],
+                    "properties": {
+                      "periodo": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}$"
+                      },
+                      "neto": {
+                        "type": "integer",
+                        "format": "int64",
+                        "description": "Centavos de MXN."
+                      },
+                      "generado": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador o auditor. Devuelve los cierres generados, del más reciente al más antiguo."
+      }
+    },
+    "/api/tasas": {
+      "post": {
+        "summary": "Consultar o programar IVA y retención de ISR",
+        "operationId": "tasas",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [],
+                    "properties": {},
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "desde",
+                      "iva",
+                      "retencion"
+                    ],
+                    "properties": {
+                      "desde": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "iva": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "retencion": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operación completada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "desde",
+                      "iva",
+                      "retencion"
+                    ],
+                    "properties": {
+                      "desde": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "iva": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "retencion": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/EntradaInvalida"
+          },
+          "401": {
+            "$ref": "#/components/responses/SesionRequerida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Prohibido"
+          },
+          "404": {
+            "$ref": "#/components/responses/FueraDeAlcance"
+          },
+          "405": {
+            "$ref": "#/components/responses/MetodoNoPermitido"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflicto"
+          },
+          "413": {
+            "$ref": "#/components/responses/MuyGrande"
+          },
+          "415": {
+            "$ref": "#/components/responses/TipoDeContenido"
+          },
+          "429": {
+            "$ref": "#/components/responses/LimiteDePeticiones"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioOcupado"
+          }
+        },
+        "description": "Administrador. Con un objeto vacío devuelve el historial. Con datos registra tasas desde hoy o una fecha futura. Las tasas van en puntos base: 1600 = 16 %."
       }
     }
   }

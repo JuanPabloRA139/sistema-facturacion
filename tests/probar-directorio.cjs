@@ -10,7 +10,7 @@ async function verificar() {
   const identidad = new PGlite();
   const script = nombre => fs.readFileSync(path.join(__dirname, "..", "database", nombre + ".sql"), "utf8");
   try {
-    for (const nombre of ["01_catalogo", "02_datos_catalogo", "03_facturacion", "04_procedimientos", "06_operaciones", "08_auditoria"]) {
+    for (const nombre of ["01_catalogo", "02_catalogo_base", "02_datos_catalogo", "03_facturacion", "04_procedimientos", "06_operaciones", "08_auditoria"]) {
       await negocio.exec(script(nombre));
     }
     await identidad.exec(script("09_identidades"));

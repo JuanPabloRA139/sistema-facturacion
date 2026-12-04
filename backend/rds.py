@@ -44,6 +44,8 @@ def comprobante(cursor, usuario, folio):
         f[k] = centavos(f[k])
     for linea in f["conceptos"]:
         linea["precio"] = centavos(linea["precio"])
+    for pago in f.get("pagos") or []:
+        pago["importe"] = centavos(pago["importe"])
     return f
 
 
@@ -70,15 +72,29 @@ class FacturacionPostgres:
         self.auditoria = auditoria
 
     def inicio(self):
-        acceso = (self.usuario, self.rol != "operador")
+        servicios = filas(self.cursor, "SELECT servicio_id AS id,nombre,(precio*100)::bigint AS precio FROM servicios ORDER BY servicio_id LIMIT 500")
+        # El RFC, los saldos y las asignaciones se leen mediante el procedimiento,
+        # porque la cuenta de la API no tiene permiso directo sobre esas columnas.
+        self.cursor.execute("CALL consultar_panel(%s,NULL)", (self.usuario,))
+        panel = estructura(self.cursor.fetchone()[0])
+        asignadas = {}
+        for servicio, caracteristica in panel["asignaciones"]:
+            asignadas.setdefault(int(servicio), []).append(int(caracteristica))
+        for servicio in servicios:
+            servicio["caracteristicas"] = asignadas.get(servicio["id"], [])
+        facturas = panel["facturas"]
+        for factura in facturas:
+            for k in ("subtotal", "iva", "retencion", "total", "saldo"):
+                factura[k] = centavos(factura[k])
         return {
             "tasas": filas(self.cursor, """SELECT (iva*10000)::int AS iva, (retencion*10000)::int AS retencion
                 FROM impuestos_historico WHERE desde<=CURRENT_DATE ORDER BY desde DESC LIMIT 1""")[0],
             "rol": self.rol, "usuario": self.usuario,
-            "servicios": filas(self.cursor, "SELECT servicio_id AS id,nombre,(precio*100)::bigint AS precio FROM servicios ORDER BY servicio_id LIMIT 500"),
+            "servicios": servicios,
             "caracteristicas": filas(self.cursor, "SELECT caracteristica_id AS id,nombre FROM caracteristicas ORDER BY caracteristica_id LIMIT 500"),
-            "clientes": filas(self.cursor, "SELECT cliente_id AS id,nombre FROM clientes WHERE responsable=%s OR %s ORDER BY cliente_id DESC LIMIT 500", acceso),
-            "facturas": filas(self.cursor, "SELECT folio AS id,fecha,(total*100)::bigint AS total,estado FROM facturas WHERE usuario_id=%s OR %s ORDER BY folio DESC LIMIT 100", acceso),
+            "clientes": panel["clientes"],
+            "total_clientes": int(panel["total_clientes"]),
+            "facturas": facturas,
         }
 
     def crear_cliente(self, nombre, rfc):
@@ -102,11 +118,46 @@ class FacturacionPostgres:
     def cancelar(self, folio, motivo):
         self.cursor.execute("CALL cancelar_factura(%s,%s,%s)", (self.usuario, folio, motivo))
 
+    def editar_cliente(self, cliente, nombre, rfc):
+        self.cursor.execute("CALL editar_cliente(%s,%s,%s,%s)", (self.usuario, cliente, nombre, rfc))
+
+    def estado_cliente(self, cliente, activo):
+        self.cursor.execute("CALL cambiar_estado_cliente(%s,%s,%s)", (self.usuario, cliente, activo))
+
+    def eliminar_cliente(self, cliente):
+        self.cursor.execute("CALL eliminar_cliente(%s,%s)", (self.usuario, cliente))
+
+    def crear_servicio(self, nombre, precio):
+        self.cursor.execute("CALL crear_servicio(%s,%s,%s,NULL)", (self.usuario, nombre, Decimal(precio) / 100))
+        return self.cursor.fetchone()[0]
+
+    def crear_caracteristica(self, nombre):
+        self.cursor.execute("CALL crear_caracteristica(%s,%s,NULL)", (self.usuario, nombre))
+        return self.cursor.fetchone()[0]
+
+    def cierres(self):
+        self.cursor.execute("CALL listar_cierres(%s,NULL)", (self.usuario,))
+        registros = estructura(self.cursor.fetchone()[0])
+        for registro in registros:
+            registro["neto"] = centavos(registro["neto"])
+        return registros
+
+    def tasas(self):
+        return filas(self.cursor, """SELECT desde, (iva*10000)::int AS iva, (retencion*10000)::int AS retencion
+            FROM impuestos_historico ORDER BY desde DESC LIMIT 100""")
+
+    def registrar_tasas(self, desde, iva, retencion):
+        self.cursor.execute("CALL registrar_tasas(%s,%s::date,%s,%s)",
+                            (self.usuario, desde.isoformat(), Decimal(iva) / 10000, Decimal(retencion) / 10000))
+
     def cambiar_tarifa(self, servicio, precio):
         self.cursor.execute("CALL cambiar_tarifa(%s,%s::integer,%s)", (self.usuario, servicio, Decimal(precio) / 100))
 
     def asignar(self, servicios, caracteristicas):
         self.cursor.execute("CALL asignar_caracteristicas(%s,%s::integer[],%s::integer[])", (self.usuario, servicios, caracteristicas))
+
+    def quitar(self, servicios, caracteristicas):
+        self.cursor.execute("CALL quitar_caracteristicas(%s,%s::integer[],%s::integer[])", (self.usuario, servicios, caracteristicas))
 
     def saldos(self, *, paginado=False, despues_de=None):
         solicitud = json.dumps({"paginado": True, "despues_de": despues_de}) if paginado else None

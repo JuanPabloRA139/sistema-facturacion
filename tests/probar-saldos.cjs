@@ -8,7 +8,7 @@ async function verificar() {
   const db = new PGlite();
   try {
     const sql = nombre => readFileSync(path.join(__dirname, '..', 'database', nombre + '.sql'), 'utf8');
-    for (const nombre of ['01_catalogo','02_datos_catalogo','03_facturacion','04_procedimientos',
+    for (const nombre of ['01_catalogo','02_catalogo_base','02_datos_catalogo','03_facturacion','04_procedimientos',
                           '06_operaciones','08_auditoria']) await db.exec(sql(nombre));
     await db.exec(`
       INSERT INTO usuarios_roles VALUES ('alfa','operador'),('beta','operador'),('lector','auditor');

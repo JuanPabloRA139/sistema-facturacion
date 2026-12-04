@@ -12,6 +12,9 @@ if (!navegador) throw new Error('Indica la ruta de Chrome o Edge.');
 
 function preparar(){
   const estado = window.prueba = {accesos:0, envios:[], autenticado:sessionStorage.getItem('fixture:sesion')==='activa'};
+  const factura={id:7,fecha:'2026-11-21',cliente_nombre:"O'Connor & Hijos <Norte>",rfc:'XAXX010101000',
+    conceptos:[{nombre:'Consultoría',precio:10500,cantidad:1}],estado:'emitida',subtotal:10500,descuento:0,
+    iva:1680,retencion:420,total:11760,saldo:11760,pagado:0};
   window.fetch = async(url, opciones)=>{
     const accion=url.split('/').pop(), p=JSON.parse(opciones.body);
     const respuesta=(valor,status=200)=>new Response(JSON.stringify(valor),{status});
@@ -26,8 +29,16 @@ function preparar(){
     if(!estado.autenticado || opciones.headers['X-Facturacion-Sesion']!=='prueba-de-pestana'){
       return respuesta({error:'Inicia sesión.'},401);
     }
-    if(accion==='inicio')return respuesta({rol:'operador',usuario:'prueba-ui',sesion_vence_ms:Number(sessionStorage.getItem('fixture:vence')),tasas:{iva:1600,retencion:400},
-      clientes:[{id:1,nombre:"O'Connor & Hijos <Norte>"}],servicios:[{id:1,nombre:'Consultoría',precio:10500}],caracteristicas:[],facturas:[]});
+    if(accion==='inicio'){
+      const {id,fecha,retencion,total,estado:estadoFactura}=factura;
+      const facturas=estado.envios.length<2 ? [] : [
+        {estado:estadoFactura,total,retencion,fecha,id,cliente:factura.cliente_nombre,subtotal:10500,iva:1680,saldo:11760},
+        {id:6,fecha,total:1000,retencion:0,estado:'emitida'},
+        {id:5,fecha,total:500,estado:'emitida'}];
+      return respuesta({rol:'operador',usuario:'prueba-ui',sesion_vence_ms:Number(sessionStorage.getItem('fixture:vence')),tasas:{iva:1600,retencion:400},
+        clientes:[{id:1,nombre:"O'Connor & Hijos <Norte>"}],servicios:[{id:1,nombre:'Consultoría',precio:10500}],caracteristicas:[],facturas});
+    }
+    if(accion==='comprobante' && p.factura===factura.id)return respuesta(factura);
     if(accion==='saldos' && p.paginado===true){
       const cursor={vence:'2026-11-21',folio:200};
       if(p.despues_de && (p.despues_de.folio!==cursor.folio || p.despues_de.vence!==cursor.vence))
@@ -38,9 +49,7 @@ function preparar(){
     if(accion==='emitir'){
       estado.envios.push(p);
       if(estado.envios.length===1)throw new Error('Respuesta interrumpida');
-      return respuesta({id:7,fecha:'2026-11-21',cliente_nombre:"O'Connor & Hijos <Norte>",rfc:'XAXX010101000',
-        conceptos:[{nombre:'Consultoría',precio:10500,cantidad:1}],estado:'emitida',subtotal:10500,descuento:0,
-        iva:1680,retencion:420,total:11760,saldo:11760,pagado:0});
+      return respuesta(factura);
     }
     throw new Error('Acción inesperada');
   };
@@ -69,11 +78,13 @@ async function recorrido(){
     }
     await esperar(()=>!id('trabajo').hidden&&!id('trabajo').inert,'la sesión no se recuperó al recargar');
     afirmar(prueba.accesos===0,'la recarga volvió a enviar la clave');
+    afirmar(id('facturas').querySelector('tbody').textContent==='Sin registros.','historial vacío sin mensaje');
     id('cliente').value='1';id('cliente').dispatchEvent(new Event('change'));
     afirmar(id('cliente').selectedOptions[0].textContent==="O'Connor & Hijos <Norte>",'nombre alterado');
     afirmar(id('emitir').disabled,'emisión vacía disponible');
     id('abrir-concepto').click();id('agregar').requestSubmit();
     await esperar(()=>!id('emitir').disabled,'concepto ausente');
+    afirmar(id('et-retencion').textContent==='ISR retenido (4 %)'&&id('retencion').textContent==='-$4.20','ISR del resumen incorrecto');
     afirmar(id('total').textContent.includes('117.60'),'total incorrecto');
     id('emitir').click();id('emitir').click();await pausa();
     afirmar(id('confirmacion').open&&prueba.envios.length===0,'falta confirmación previa');
@@ -89,9 +100,22 @@ async function recorrido(){
     await esperar(()=>id('mensaje').textContent.includes('Factura 7 emitida'),'sin confirmación final');
     afirmar(prueba.envios.length===2&&JSON.stringify(prueba.envios[0])===JSON.stringify(prueba.envios[1]),'cambió la solicitud al reintentar');
     afirmar(!id('resultado').querySelector('norte')&&id('resultado').textContent.includes('<Norte>'),'el nombre dejó de ser texto');
+    const isrComprobante=()=>[...id('resultado').querySelectorAll('tr')].filter(tr=>[...tr.cells].map(c=>c.textContent).join('|')==='ISR retenido|$4.20').length===1;
+    afirmar(isrComprobante(),'ISR del comprobante incorrecto');
     afirmar(id('emitir').disabled&&!sessionStorage.getItem('facturacion:emision:prueba-ui'),'no se limpió el envío');
     afirmar(document.documentElement.scrollWidth<=innerWidth+1,'desbordamiento horizontal');
     await esperar(()=>!id('trabajo').inert,'envío aún pendiente');
+    document.querySelector('button[data-vista="historial"]').click();
+    await esperar(()=>!id('trabajo').inert && !id('historial').hidden,'historial pendiente');
+    afirmar(id('historial').querySelector('article').textContent.includes('MXN'),'el historial no indica la moneda');
+    const historial=id('facturas').querySelector('table');
+    const columnas=fila=>[...fila.cells].map(c=>c.textContent);
+    afirmar(columnas(historial.tHead.rows[0]).join('|')==='Folio|Fecha|Cliente|Subtotal|IVA|ISR retenido|Total|Saldo pendiente|Estado|Ver comprobante','columnas del historial incorrectas');
+    const [emitida,sinIsr,anterior]=historial.tBodies[0].rows;
+    afirmar(columnas(emitida).join('|')==="7|2026-11-21|O'Connor & Hijos <Norte>|$105.00|$16.80|$4.20|$117.60|$117.60|Emitida|Ver comprobante",'importes o folio incorrectos');
+    afirmar(sinIsr.cells[5].textContent==='$0.00' && anterior.cells[5].textContent==='—','se confundió ISR cero con un dato ausente');
+    emitida.querySelector('button').click();
+    await esperar(()=>!id('trabajo').inert && !id('salida').hidden && isrComprobante(),'no se abrió el comprobante desde el historial');
     document.querySelector('button[data-vista="reportes"]').click();
     await esperar(()=>!id('trabajo').inert,'vista de reportes pendiente');
     id('antiguedad').click();

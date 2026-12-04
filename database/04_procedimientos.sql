@@ -55,6 +55,9 @@ BEGIN
         resultado := anterior.folio;
         RETURN;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM clientes WHERE cliente_id=cliente AND activo) THEN
+        RAISE EXCEPTION 'El cliente está desactivado';
+    END IF;
 
     -- Leer tarifas una sola vez para que detalle y totales compartan los mismos precios.
     SELECT jsonb_agg(jsonb_build_object('id',s.servicio_id,'nombre',s.nombre,

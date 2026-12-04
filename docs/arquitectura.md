@@ -28,9 +28,14 @@ flowchart TD
     Admin -->|Esquema y roles| BD
     Admin -->|Directorio| Dir
     Admin -->|Credenciales de inicialización| SM
+    Eq["Equipo con DataGrip"] -->|SSH con labsuser.pem| Bas["Bastión EC2 · subred pública con IP elástica"]
+    Bas -->|Túnel 5432 · usuario consulta_lectura| BD
+    Bas -->|Túnel 5432 · usuario consulta_lectura| Dir
 ```
 
 El operador del despliegue se autentica en AWS. Lambda Admin se invoca mediante AWS y carece de ruta en la API pública de la pila. Las Lambdas Api y Admin están en la VPC y llegan a PostgreSQL en el puerto 5432. La plantilla usa dos subredes privadas, un endpoint de interfaz para secretos y uno de gateway para DynamoDB. El panel llama a la API con un token de acceso. La API compara el rol del directorio con su copia operativa antes de ejecutar el caso de uso. La configuración efectiva del laboratorio y sus permisos se verifican por separado. [Operación en AWS](conexion-aws.md)
+
+El bastión es una instancia EC2 t3.micro en su propia subred pública, con una IP elástica y salida por un Internet Gateway. Solo acepta SSH con la llave `vockey` del laboratorio, y su `sshd` solo permite reenviar puertos hacia las dos instancias RDS. Las bases siguen en subredes privadas. Desde DataGrip se entra con el usuario `consulta_lectura`, que solo puede leer. `infra/bastion.sh apagar` detiene la instancia cuando no se usa. [Conexión con DataGrip](datagrip.md)
 
 ### Recorrido de un pago
 
@@ -41,7 +46,20 @@ El operador del despliegue se autentica en AWS. Lambda Admin se invoca mediante 
 
 La Lambda Admin toma un bloqueo exclusivo al modificar el rol de un usuario. Si el directorio y la copia operativa quedan distintos tras un fallo entre sus dos transacciones, una persona autorizada debe verificar y reconciliar la asignación. [Recuperación de altas](seguridad-despliegue.md)
 
-## DER de facturación · 14 tablas
+## Organización de los scripts SQL
+
+| Archivo | Contenido |
+|---|---|
+| `01_catalogo.sql`, `03_facturacion.sql`, `08_auditoria.sql`, `09_identidades.sql` | Tablas, índices, restricciones y migraciones idempotentes (`ADD COLUMN IF NOT EXISTS`). |
+| `02_catalogo_base.sql`, `02_datos_catalogo.sql` | Datos iniciales del catálogo. |
+| `04_procedimientos.sql` | Procedimientos de emisión: `calcular_importes` y `emitir_factura`. |
+| `06_operaciones.sql` | Procedimientos almacenados del resto de las operaciones, funciones y disparadores. Solo contiene código, sin tablas. |
+| `05_prueba_emision.sql`, `07_prueba_operaciones.sql` | Pruebas que se ejecutan dentro de una transacción y se revierten. |
+| `10_permisos_runtime.sql` | Roles, permisos por columna y la lista de procedimientos `SECURITY DEFINER` que puede llamar la aplicación. |
+
+Los procedimientos agregados en esta versión son `editar_cliente`, `cambiar_estado_cliente`, `eliminar_cliente`, `crear_servicio`, `crear_caracteristica`, `listar_cierres` y `registrar_tasas`. Todos validan el rol dentro de PostgreSQL. Un cliente con facturas no se elimina: se desactiva para conservar su historial.
+
+## DER de facturación · 15 tablas
 
 Los diagramas agrupan las tablas de una misma RDS. Una entidad puede reaparecer para mostrar sus relaciones en otro grupo. Las marcas PK y FK identifican claves primarias y foráneas del DDL. Cuando varias columnas llevan PK, forman una sola clave compuesta.
 
@@ -51,6 +69,7 @@ Los diagramas agrupan las tablas de una misma RDS. Una entidad puede reaparecer 
 erDiagram
     usuarios_roles ||--o{ clientes : administra
     usuarios_roles ||--o{ facturas : emite
+    usuarios_roles ||--o| clientes_muestra : recibe
     clientes ||--o{ facturas : recibe
     facturas ||--|{ detalle_factura : contiene
     servicios ||--o{ detalle_factura : describe
@@ -62,8 +81,13 @@ erDiagram
     clientes {
         bigint cliente_id PK
         text responsable FK
-        text nombre
-        varchar rfc
+        text nombre "puede ser nulo si hay RFC"
+        varchar rfc "puede ser nulo si hay nombre"
+        boolean activo
+    }
+    clientes_muestra {
+        text usuario_id PK,FK
+        integer grupo
     }
     facturas {
         bigint folio PK
@@ -99,10 +123,11 @@ erDiagram
         bigint folio FK
         text referencia
         numeric importe
+        timestamptz registrado
     }
 ```
 
-El esquema impone unicidad en `clientes(responsable,rfc)`, `facturas(usuario_id,clave)` y `pagos(folio,referencia)`. El procedimiento de emisión exige entre uno y treinta conceptos por solicitud. El detalle conserva el precio y la descripción vigentes en la emisión.
+Cada cliente necesita nombre, RFC o ambos (`clientes_nombre_o_rfc`). Un cliente desactivado (`activo = false`) conserva sus facturas, pero `emitir_factura` lo rechaza. `clientes_muestra` registra qué grupo de clientes ficticios recibió cada usuario. El esquema impone unicidad en `clientes(responsable,rfc)`, `facturas(usuario_id,clave)` y `pagos(folio,referencia)`. El procedimiento de emisión exige entre uno y treinta conceptos por solicitud. El detalle conserva el precio y la descripción vigentes en la emisión.
 
 ### Catálogo, reversiones y cierres
 
@@ -144,6 +169,7 @@ erDiagram
         date fin PK
         numeric neto
         text actor FK
+        timestamptz generado
     }
 ```
 
@@ -171,7 +197,7 @@ erDiagram
     }
 ```
 
-Estas tres tablas son independientes en el DDL. `emitir_factura` bloquea la fila de la serie al reservar el folio. `calcular_importes` lee la tasa vigente al emitir. Los disparadores en facturas, pagos, reversiones y auditoría de tarifas crean entradas en `eventos_pendientes`. El índice parcial de eventos pendientes acelera la selección de lotes por exportar.
+Estas tres tablas son independientes en el DDL. El administrador agrega vigencias de IVA y retención de ISR desde el panel con `registrar_tasas`; solo se aceptan fechas de hoy en adelante, así que las facturas emitidas conservan sus tasas. `emitir_factura` bloquea la fila de la serie al reservar el folio. `calcular_importes` lee la tasa vigente al emitir. Los disparadores en facturas, pagos, reversiones y auditoría de tarifas crean entradas en `eventos_pendientes`. El índice parcial de eventos pendientes acelera la selección de lotes por exportar.
 
 ## DER de identidades · 2 tablas
 
@@ -196,4 +222,5 @@ La tabla de auditoría usa `entidad` como clave de partición y `evento` como cl
 - Datos. Explica la diferencia entre el folio y la clave de reintento. Sigue el bloqueo de serie y el índice único en emitir_factura.
 - Backend. Sigue el sub de Cognito desde API Gateway hasta el filtro de permisos en backend/identidades.py y backend/servicios.py. Explica quién decide si un pago es duplicado.
 - Frontend. Sigue un renglón desde el formulario hasta el comprobante e identifica dónde se aplica textContent y dónde se valida el RFC otra vez.
+- AWS. Explica por qué las RDS no tienen IP pública y cómo DataGrip llega a ellas a través del bastión.
 - AWS. Dibuja los dos recorridos, HTML público y operaciones con JWT. Explica cómo se recupera un evento si falla DynamoDB después de guardar la factura.

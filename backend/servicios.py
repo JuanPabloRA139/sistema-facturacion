@@ -24,6 +24,13 @@ def cadena(valor, maximo):
     return valor.strip()
 
 
+def opcional(valor, maximo):
+    """Un campo opcional ausente, nulo o en blanco se considera no capturado."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return None
+    return cadena(valor, maximo)
+
+
 def lista_ids(valores, limite):
     if not isinstance(valores, list) or not 1 <= len(valores) <= limite:
         raise ValueError("Selecciona una lista válida.")
@@ -37,10 +44,39 @@ def inicio(repo, datos):
     return repo.inicio()
 
 
+def datos_cliente(datos):
+    nombre = opcional(datos.get("nombre"), 100)
+    rfc = opcional(datos.get("rfc"), 13)
+    if nombre is None and rfc is None:
+        raise ValueError("Escribe el nombre, el RFC o ambos.")
+    if rfc is not None:
+        rfc = validar_rfc(rfc)
+    return nombre, rfc
+
+
 def cliente(repo, datos):
-    nombre = cadena(datos.get("nombre"), 100)
-    rfc = validar_rfc(cadena(datos.get("rfc"), 13))
-    return {"cliente": repo.crear_cliente(nombre, rfc)}
+    return {"cliente": repo.crear_cliente(*datos_cliente(datos))}
+
+
+def editar_cliente(repo, datos):
+    cliente_id = entero(datos.get("cliente"))
+    repo.editar_cliente(cliente_id, *datos_cliente(datos))
+    return {"cliente": cliente_id}
+
+
+def estado_cliente(repo, datos):
+    cliente_id = entero(datos.get("cliente"))
+    activo = datos.get("activo")
+    if type(activo) is not bool:
+        raise ValueError("Indica si el cliente queda activo.")
+    repo.estado_cliente(cliente_id, activo)
+    return {"cliente": cliente_id, "activo": activo}
+
+
+def eliminar_cliente(repo, datos):
+    cliente_id = entero(datos.get("cliente"))
+    repo.eliminar_cliente(cliente_id)
+    return {"cliente": cliente_id, "eliminado": True}
 
 
 def emitir(repo, datos):
@@ -95,6 +131,48 @@ def asignar(repo, datos):
     return {"asignaciones_solicitadas": len(servicios) * len(caracteristicas)}
 
 
+def quitar(repo, datos):
+    servicios = lista_ids(datos.get("servicios"), 100)
+    caracteristicas = lista_ids(datos.get("caracteristicas"), 50)
+    repo.quitar(servicios, caracteristicas)
+    return {"retiros_solicitados": len(servicios) * len(caracteristicas)}
+
+
+def servicio(repo, datos):
+    nombre = cadena(datos.get("nombre"), 100)
+    precio = entero(datos.get("precio"), 10000000)
+    return {"servicio": repo.crear_servicio(nombre, precio), "nombre": nombre, "precio": precio}
+
+
+def caracteristica(repo, datos):
+    nombre = cadena(datos.get("nombre"), 100)
+    return {"caracteristica": repo.crear_caracteristica(nombre), "nombre": nombre}
+
+
+def cierres(repo, datos):
+    return repo.cierres()
+
+
+def tasas(repo, datos):
+    """Sin datos devuelve el historial. Con datos registra tasas desde hoy o una fecha futura.
+    Las tasas viajan en puntos base: 1600 = 16 %."""
+    if datos:
+        desde = cadena(datos.get("desde"), 10)
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", desde):
+            raise ValueError("Usa la fecha en formato AAAA-MM-DD.")
+        fecha = date.fromisoformat(desde)
+        if fecha < date.today():
+            raise ValueError("La fecha de inicio no puede ser pasada.")
+        valores = []
+        for campo in ("iva", "retencion"):
+            valor = datos.get(campo)
+            if type(valor) is not int or not 0 <= valor <= 10000:
+                raise ValueError("Las tasas deben estar entre 0 % y 100 %.")
+            valores.append(valor)
+        repo.registrar_tasas(fecha, *valores)
+    return repo.tasas()
+
+
 def saldos(repo, datos):
     if not datos:
         return repo.saldos()
@@ -141,9 +219,13 @@ OPERACIONES = {
     "inicio": (inicio, TODOS), "cliente": (cliente, ESCRITURA),
     "emitir": (emitir, ESCRITURA), "comprobante": (comprobante, TODOS),
     "pago": (pago, ESCRITURA), "cancelar": (cancelar, ADMIN),
-    "tarifa": (tarifa, ADMIN), "asignar": (asignar, ADMIN),
+    "tarifa": (tarifa, ADMIN), "asignar": (asignar, ADMIN), "quitar": (quitar, ADMIN),
     "saldos": (saldos, TODOS), "cierre": (cierre, ADMIN),
     "auditoria": (auditoria, {"administrador", "auditor"}),
+    "editar_cliente": (editar_cliente, ESCRITURA), "estado_cliente": (estado_cliente, ESCRITURA),
+    "eliminar_cliente": (eliminar_cliente, ESCRITURA),
+    "servicio": (servicio, ADMIN), "caracteristica": (caracteristica, ADMIN),
+    "cierres": (cierres, {"administrador", "auditor"}), "tasas": (tasas, ADMIN),
 }
 
 
@@ -151,7 +233,10 @@ CAMPOS = {
     "inicio": (), "cliente": ("nombre", "rfc"), "emitir": ("clave", "cliente", "conceptos", "total_esperado"),
     "comprobante": ("factura",), "pago": ("factura", "referencia", "importe"),
     "cancelar": ("factura", "motivo"), "tarifa": ("servicio", "precio"),
-    "asignar": ("servicios", "caracteristicas"), "saldos": ("paginado", "despues_de"), "cierre": ("periodo",), "auditoria": (),
+    "asignar": ("servicios", "caracteristicas"), "quitar": ("servicios", "caracteristicas"), "saldos": ("paginado", "despues_de"), "cierre": ("periodo",), "auditoria": (),
+    "editar_cliente": ("cliente", "nombre", "rfc"), "estado_cliente": ("cliente", "activo"),
+    "eliminar_cliente": ("cliente",), "servicio": ("nombre", "precio"), "caracteristica": ("nombre",),
+    "cierres": (), "tasas": ("desde", "iva", "retencion"),
 }
 
 

@@ -5,12 +5,15 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { PGlite } = createRequire(path.join(process.argv[2], 'package.json'))('@electric-sql/pglite');
 const sql = nombre => fs.readFileSync(path.join(__dirname, '..', 'database', nombre + '.sql'), 'utf8').trim();
-const esquema = ['01_catalogo','02_datos_catalogo','03_facturacion','04_procedimientos','06_operaciones','08_auditoria'];
+const esquema = ['01_catalogo','02_catalogo_base','02_datos_catalogo','03_facturacion','04_procedimientos','06_operaciones','08_auditoria'];
 
 async function verificar() {
   const db = new PGlite();
   try {
     await db.exec(`CREATE ROLE facturacion_deploy LOGIN CREATEROLE;
+      DO $$ BEGIN
+        EXECUTE format('GRANT TEMPORARY ON DATABASE %I TO facturacion_deploy', current_database());
+      END $$;
       ALTER SCHEMA public OWNER TO facturacion_deploy;
       SET ROLE facturacion_deploy;
       CREATE ROLE facturacion_app LOGIN;`);
@@ -54,7 +57,7 @@ async function verificar() {
     for (const [tabla,permiso] of [['facturas','INSERT'], ['pagos','INSERT'], ['eventos_pendientes','INSERT']]) {
       assert.equal((await una("SELECT has_table_privilege(current_user,$1,$2) AS ok",[tabla,permiso])).ok,false);
     }
-    for (const [tabla,columna,permiso] of [['facturas','estado','UPDATE'],['servicios','precio','UPDATE'],['clientes','rfc','SELECT']]) {
+    for (const [tabla,columna,permiso] of [['facturas','estado','UPDATE'],['facturas','retencion','UPDATE'],['servicios','precio','UPDATE'],['clientes','rfc','SELECT']]) {
       assert.equal((await una("SELECT has_column_privilege(current_user,$1,$2,$3) AS ok",[tabla,columna,permiso])).ok,false);
     }
     await db.exec('BEGIN');
@@ -64,13 +67,21 @@ async function verificar() {
     const lineas = JSON.stringify([{servicio:servicio_id,cantidad:1}]);
     const emitir = clave => una("CALL emitir_factura('operador',$1,$2::uuid,$3::jsonb,NULL)",[cliente_id,clave,lineas]);
     const {resultado:folio} = await emitir('10000000-0000-4000-8000-000000000001');
-    const fila = await una("SELECT folio,fecha,total,estado FROM facturas WHERE usuario_id='operador' ORDER BY folio DESC LIMIT 100");
+    const leerResumen = () => una(`SELECT folio,fecha,(retencion*100)::bigint AS retencion,
+      (total*100)::bigint AS total,estado FROM facturas WHERE usuario_id='operador' ORDER BY folio DESC LIMIT 100`);
+    const fila = await leerResumen();
     const cliente = await una("SELECT cliente_id,nombre FROM clientes WHERE responsable='operador' ORDER BY cliente_id DESC LIMIT 500");
     assert.equal(fila.folio,folio);
+    assert.equal(Number(fila.retencion),420);
+    assert.equal(Number(fila.total),11760);
     assert.equal(cliente.cliente_id,cliente_id);
     const pago = () => una("CALL registrar_pago('operador',$1,'pago-A',50,NULL,NULL)",[folio]);
     assert.equal((await pago()).repetido,false);
     assert.equal((await pago()).repetido,true);
+    const cobradaEnParte = await leerResumen();
+    assert.equal(cobradaEnParte.retencion,fila.retencion);
+    assert.equal(cobradaEnParte.total,fila.total);
+    assert.equal(cobradaEnParte.estado,'parcial');
     const recibo = await una("CALL generar_comprobante('operador',$1,NULL)",[folio]);
     assert.equal(Number(recibo.resultado.saldo),67.60);
     await db.query("CALL antiguedad_saldos('operador',NULL)");

@@ -44,7 +44,16 @@ def recientes():
     items = tabla().query(IndexName="historial",KeyConditionExpression=Key("listado").eq("recientes"),
                           ScanIndexForward=False,Limit=100).get("Items", [])
     return [dict(fecha=i["fecha"],usuario=i["usuario"],accion=i["accion"],entidad=i["entidad"],
-                 detalle=" · ".join(f"{k} {v}" for k,v in i["detalle"].items())) for i in items]
+                 detalle=describir(i["detalle"])) for i in items]
+
+
+def describir(detalle):
+    """Los cambios de tarifa guardan precios en pesos; se muestran como antes → después."""
+    if set(detalle) == {"anterior", "nuevo"}:
+        return f"${float(detalle['anterior']):,.2f} → ${float(detalle['nuevo']):,.2f}"
+    if set(detalle) == {"iva", "retencion"}:
+        return f"IVA {float(detalle['iva'])*100:.2f} % · ISR {float(detalle['retencion'])*100:.2f} %"
+    return " · ".join(f"{k} {v}" for k, v in detalle.items())
 
 def handler(event, context):
     with closing(conectar()) as db:
